@@ -1,14 +1,4 @@
-"""
-resumerewriter.py
------------------
-Uses Gemini to rewrite a resume and FPDF2 to create a PDF.
 
-The rewrite does not invent experience or skills.
-The PDF code is deliberately simple so it remains easy to understand
-and avoids common FPDF2 wrapping/Unicode errors.
-"""
-
-import re
 from fpdf import FPDF
 from google import genai
 
@@ -123,31 +113,24 @@ def _sanitize_for_pdf(text: str) -> str:
 
 def _break_long_tokens(
     line: str,
-    max_length: int = 35,
+    max_length: int = 20,
 ) -> str:
-    """Break very long words so FPDF2 can wrap them."""
+    """Break very long words so FPDF2 always has room to wrap them."""
 
     words = line.split()
     fixed_words = []
 
     for word in words:
-
         if len(word) <= max_length:
             fixed_words.append(word)
             continue
 
         pieces = [
             word[index:index + max_length]
-            for index in range(
-                0,
-                len(word),
-                max_length,
-            )
+            for index in range(0, len(word), max_length)
         ]
 
-        fixed_words.append(
-            " ".join(pieces)
-        )
+        fixed_words.append(" ".join(pieces))
 
     return " ".join(fixed_words)
 
@@ -180,10 +163,6 @@ def resume_text_to_pdf_bytes(
     )
 
     pdf.add_page()
-    pdf.set_font(
-        "Helvetica",
-        size=10,
-    )
 
     for raw_line in resume_text.splitlines():
 
@@ -214,12 +193,19 @@ def resume_text_to_pdf_bytes(
                 size=10,
             )
 
+        # Reset to the left margin before every line.
+        # This prevents FPDF2 from calculating too little
+        # horizontal space after wrapped content.
+        pdf.set_x(pdf.l_margin)
+
         pdf.multi_cell(
-            w=0,
+            w=pdf.epw,
             h=6,
             text=line,
             border=0,
             align="L",
+            new_x="LMARGIN",
+            new_y="NEXT",
         )
 
     output = pdf.output()
