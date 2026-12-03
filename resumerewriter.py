@@ -1,8 +1,9 @@
-
 from fpdf import FPDF
 from google import genai
 
-MODEL_NAME = "gemini-2.5-flash"
+from retry_utils import with_retry
+
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 _client = None
 
@@ -15,16 +16,12 @@ def configure_gemini(api_key: str):
     if not api_key or not api_key.strip():
         raise ValueError("Gemini API key is missing.")
 
-    _client = genai.Client(
-        api_key=api_key.strip()
-    )
+    _client = genai.Client(api_key=api_key.strip())
 
 
 def _get_client():
     if _client is None:
-        raise RuntimeError(
-            "Gemini is not configured."
-        )
+        raise RuntimeError("Gemini is not configured.")
 
     return _client
 
@@ -69,7 +66,8 @@ ORIGINAL RESUME:
 {resume_text}
 """
 
-    response = _get_client().models.generate_content(
+    response = with_retry(
+        _get_client().models.generate_content,
         model=MODEL_NAME,
         contents=prompt,
     )
@@ -77,9 +75,7 @@ ORIGINAL RESUME:
     text = getattr(response, "text", None)
 
     if not text:
-        raise ValueError(
-            "Gemini returned an empty rewritten resume."
-        )
+        raise ValueError("Gemini returned an empty rewritten resume.")
 
     return text.strip()
 
@@ -105,16 +101,10 @@ def _sanitize_for_pdf(text: str) -> str:
     for old, new in UNICODE_REPLACEMENTS.items():
         text = text.replace(old, new)
 
-    return text.encode(
-        "latin-1",
-        errors="ignore",
-    ).decode("latin-1")
+    return text.encode("latin-1", errors="ignore").decode("latin-1")
 
 
-def _break_long_tokens(
-    line: str,
-    max_length: int = 20,
-) -> str:
+def _break_long_tokens(line: str, max_length: int = 20) -> str:
     """Break very long words so FPDF2 always has room to wrap them."""
 
     words = line.split()
@@ -129,39 +119,20 @@ def _break_long_tokens(
             word[index:index + max_length]
             for index in range(0, len(word), max_length)
         ]
-
         fixed_words.append(" ".join(pieces))
 
     return " ".join(fixed_words)
 
 
-def resume_text_to_pdf_bytes(
-    resume_text: str,
-) -> bytes:
+def resume_text_to_pdf_bytes(resume_text: str) -> bytes:
     """Convert rewritten resume text into PDF bytes."""
 
     if not resume_text.strip():
-        raise ValueError(
-            "There is no rewritten resume to convert."
-        )
+        raise ValueError("There is no rewritten resume to convert.")
 
-    pdf = FPDF(
-        orientation="P",
-        unit="mm",
-        format="A4",
-    )
-
-    pdf.set_margins(
-        left=15,
-        top=15,
-        right=15,
-    )
-
-    pdf.set_auto_page_break(
-        auto=True,
-        margin=15,
-    )
-
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(left=15, top=15, right=15)
+    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
     for raw_line in resume_text.splitlines():
@@ -175,27 +146,14 @@ def resume_text_to_pdf_bytes(
         line = _sanitize_for_pdf(line)
         line = _break_long_tokens(line)
 
-        is_heading = (
-            line.isupper()
-            and len(line) <= 45
-        )
+        is_heading = line.isupper() and len(line) <= 45
 
         if is_heading:
-            pdf.set_font(
-                "Helvetica",
-                style="B",
-                size=12,
-            )
+            pdf.set_font("Helvetica", style="B", size=12)
             pdf.ln(2)
         else:
-            pdf.set_font(
-                "Helvetica",
-                size=10,
-            )
+            pdf.set_font("Helvetica", size=10)
 
-        # Reset to the left margin before every line.
-        # This prevents FPDF2 from calculating too little
-        # horizontal space after wrapped content.
         pdf.set_x(pdf.l_margin)
 
         pdf.multi_cell(
@@ -208,6 +166,4 @@ def resume_text_to_pdf_bytes(
             new_y="NEXT",
         )
 
-    output = pdf.output()
-
-    return bytes(output)
+    return bytes(pdf.output())
