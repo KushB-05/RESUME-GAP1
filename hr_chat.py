@@ -9,7 +9,9 @@ The chat uses the same Gemini API key as the main analysis.
 from google import genai
 from google.genai import types
 
-MODEL_NAME = "gemini-2.5-flash"
+from retry_utils import with_retry
+
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 _client = None
 
@@ -40,14 +42,10 @@ def start_hr_chat(
     """Create an HR chat session."""
 
     resume_summary = (
-        f"Current role: "
-        f"{resume_skills.get('current_role', 'N/A')}\n"
-        f"Experience: "
-        f"{resume_skills.get('years_experience', 'N/A')}\n"
-        f"Technical skills: "
-        f"{', '.join(resume_skills.get('technical_skills', []))}\n"
-        f"Tools: "
-        f"{', '.join(resume_skills.get('tools_and_platforms', []))}"
+        f"Current role: {resume_skills.get('current_role', 'N/A')}\n"
+        f"Experience: {resume_skills.get('years_experience', 'N/A')}\n"
+        f"Technical skills: {', '.join(resume_skills.get('technical_skills', []))}\n"
+        f"Tools: {', '.join(resume_skills.get('tools_and_platforms', []))}"
     )
 
     system_instruction = f"""
@@ -79,28 +77,20 @@ Keep answers concise.
     return chat
 
 
-def send_hr_message(
-    chat_session,
-    user_message: str,
-) -> str:
-    """Send a message to the HR chat."""
+def send_hr_message(chat_session, user_message: str) -> str:
+    """Send a message to the HR chat (with automatic retry)."""
 
     if not user_message.strip():
         return "Please enter a message."
 
-    response = chat_session.send_message(
-        user_message.strip()
+    response = with_retry(
+        chat_session.send_message,
+        user_message.strip(),
     )
 
-    text = getattr(
-        response,
-        "text",
-        None,
-    )
+    text = getattr(response, "text", None)
 
     if not text:
-        raise ValueError(
-            "Gemini returned an empty HR response."
-        )
+        raise ValueError("Gemini returned an empty HR response.")
 
     return text.strip()
