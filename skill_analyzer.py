@@ -14,7 +14,9 @@ import json
 import re
 from google import genai
 
-MODEL_NAME = "gemini-2.5-flash"
+from retry_utils import with_retry
+
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 _client = None
 
@@ -43,9 +45,10 @@ def _get_client():
 
 
 def _call_model(prompt: str) -> str:
-    """Send a prompt to Gemini and return plain text."""
+    """Send a prompt to Gemini (with automatic retry) and return plain text."""
 
-    response = _get_client().models.generate_content(
+    response = with_retry(
+        _get_client().models.generate_content,
         model=MODEL_NAME,
         contents=prompt,
     )
@@ -53,9 +56,7 @@ def _call_model(prompt: str) -> str:
     text = getattr(response, "text", None)
 
     if not text:
-        raise ValueError(
-            "Gemini returned an empty response."
-        )
+        raise ValueError("Gemini returned an empty response.")
 
     return text.strip()
 
@@ -64,44 +65,22 @@ def _call_json(prompt: str):
     """Ask Gemini for JSON and safely parse the response."""
 
     raw = _call_model(prompt)
-
     cleaned = raw.strip()
 
     if cleaned.startswith("```"):
-        cleaned = re.sub(
-            r"^```(?:json)?\s*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE,
-        )
-        cleaned = re.sub(
-            r"\s*```$",
-            "",
-            cleaned,
-        ).strip()
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
 
     try:
         return json.loads(cleaned)
 
     except json.JSONDecodeError:
-        object_match = re.search(
-            r"\{.*\}",
-            cleaned,
-            re.DOTALL,
-        )
-
-        array_match = re.search(
-            r"\[.*\]",
-            cleaned,
-            re.DOTALL,
-        )
-
+        object_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        array_match = re.search(r"\[.*\]", cleaned, re.DOTALL)
         match = object_match or array_match
 
         if not match:
-            raise ValueError(
-                f"Gemini did not return valid JSON:\n{raw}"
-            )
+            raise ValueError(f"Gemini did not return valid JSON:\n{raw}")
 
         return json.loads(match.group(0))
 
@@ -139,18 +118,10 @@ RESUME:
 
     return {
         "current_role": result.get("current_role", ""),
-        "years_experience": result.get(
-            "years_experience", ""
-        ),
-        "technical_skills": result.get(
-            "technical_skills", []
-        ),
-        "soft_skills": result.get(
-            "soft_skills", []
-        ),
-        "tools_and_platforms": result.get(
-            "tools_and_platforms", []
-        ),
+        "years_experience": result.get("years_experience", ""),
+        "technical_skills": result.get("technical_skills", []),
+        "soft_skills": result.get("soft_skills", []),
+        "tools_and_platforms": result.get("tools_and_platforms", []),
     }
 
 
@@ -198,26 +169,16 @@ Rules:
 
     return {
         "role": result.get("role", job_title),
-        "must_have_skills": result.get(
-            "must_have_skills", []
-        ),
-        "good_to_have_skills": result.get(
-            "good_to_have_skills", []
-        ),
-        "typical_tools": result.get(
-            "typical_tools", []
-        ),
+        "must_have_skills": result.get("must_have_skills", []),
+        "good_to_have_skills": result.get("good_to_have_skills", []),
+        "typical_tools": result.get("typical_tools", []),
     }
 
 
 def _normalize(skill: str) -> str:
     """Normalize a skill for comparison."""
 
-    return re.sub(
-        r"[^a-z0-9]",
-        "",
-        str(skill).lower(),
-    )
+    return re.sub(r"[^a-z0-9]", "", str(skill).lower())
 
 
 def compute_skill_gap(
@@ -231,26 +192,19 @@ def compute_skill_gap(
         + resume_skills.get("tools_and_platforms", [])
     )
 
-    candidate_normalized = {
-        _normalize(skill)
-        for skill in candidate_skills
-    }
+    candidate_normalized = {_normalize(skill) for skill in candidate_skills}
 
     matched = []
     missing_must_have = []
     missing_good_to_have = []
 
-    for skill in target_skills.get(
-        "must_have_skills", []
-    ):
+    for skill in target_skills.get("must_have_skills", []):
         if _normalize(skill) in candidate_normalized:
             matched.append(skill)
         else:
             missing_must_have.append(skill)
 
-    for skill in target_skills.get(
-        "good_to_have_skills", []
-    ):
+    for skill in target_skills.get("good_to_have_skills", []):
         if _normalize(skill) in candidate_normalized:
             matched.append(skill)
         else:
@@ -261,11 +215,7 @@ def compute_skill_gap(
         + len(target_skills.get("good_to_have_skills", []))
     )
 
-    percentage = (
-        len(matched) / total * 100
-        if total
-        else 0
-    )
+    percentage = len(matched) / total * 100 if total else 0
 
     return {
         "matched_skills": matched,
